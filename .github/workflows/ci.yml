@@ -44,6 +44,9 @@ jobs:
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
 
+            - name: Build disclaim trampoline
+              run: cargo build --release --manifest-path src-tauri/Cargo.toml --bin forge-disclaim
+
             - name: Check Rust formatting
               run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
