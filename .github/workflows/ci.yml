@@ -23,7 +23,7 @@ jobs:
             - name: Setup pnpm
               uses: pnpm/action-setup@v4
               with:
-                  version: 9
+                  version: 10
 
             - name: Setup Node
               uses: actions/setup-node@v4
@@ -43,6 +43,17 @@ jobs:
 
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
+
+            - name: Build disclaim trampoline
+              run: |
+                  # tauri-build's build.rs validates that the bundled resource
+                  # target/release/forge-disclaim exists. That resource IS this
+                  # binary, so on a clean checkout the build can't bootstrap
+                  # itself. Pre-create an empty placeholder so validation passes;
+                  # the compile then overwrites it with the real executable.
+                  mkdir -p src-tauri/target/release
+                  touch src-tauri/target/release/forge-disclaim
+                  cargo build --release --manifest-path src-tauri/Cargo.toml --bin forge-disclaim
 
             - name: Check Rust formatting
               run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check

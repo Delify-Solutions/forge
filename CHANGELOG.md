@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Added
+- PHP configuration manager: the PHP page is now a real configuration screen. Each installed PHP major.minor line gets a card showing its compiled-in extension set (read-only — extensions are baked into the static-php-cli bundle at build time and cannot be installed, enabled, or disabled without a new `forge-engines` build) and nine editable INI directives (`memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`, `display_errors`, `error_reporting`, `date.timezone`, `opcache.enable`, `opcache.revalidate_freq`). Overrides are persisted in a new `php_settings` SQLite table (migration `0006_php_settings`) and rendered as `php_value[...]` / `php_admin_value[...]` lines into the matching FPM pool via the existing Tera template. Applying a change re-renders the config and restarts PHP-FPM when it is running; if FPM is stopped, the config is updated but FPM is not started. A "restarting…" state is shown in the UI during the restart, and the Tauri error is handled in both Error-instance and raw-string shapes. 12 new Rust unit tests (67 total): `php -m` parser, directive validation, settings-to-pool rendering, idempotency.
+
 ## [0.0.5-mvp] — 2026-05-28
 
 ### Added

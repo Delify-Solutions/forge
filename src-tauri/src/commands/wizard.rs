@@ -85,7 +85,7 @@ pub async fn reload_nginx(state: State<'_, AppState>) -> ForgeResult<()> {
 
 #[tauri::command]
 pub async fn start_php_fpm(state: State<'_, AppState>) -> ForgeResult<u32> {
-    php::start(&state.supervisor).await
+    php::start(&state.pool, &state.supervisor).await
 }
 
 #[tauri::command]

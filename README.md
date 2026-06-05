@@ -52,7 +52,7 @@ Delify Forge fills the gap: an open-source, native, multi-language, multi-webser
 |-------|------------|
 | **MVP** | Nginx, single PHP version, `.test` domains, add/list/remove sites |
 | **V0.2** | Multi PHP versions via mise, alias domains, project scaffolding (PHP/Laravel) |
-| **V0.3** | Apache, OpenLiteSpeed, PHP extensions manager, bundled binary downloads |
+| **V0.3** | Apache, PHP configuration: INI settings + compiled-in extension view (OpenLiteSpeed deferred to V0.4+), bundled binary downloads |
 | **V0.4** | Node.js, framework templates (Next, Vite), Nginx-as-gateway proxy mode |
 | **V0.5** | Database manager (DBngin-style spawn for MySQL, MariaDB, PostgreSQL, Redis...) |
 | **V0.6** | Database GUI (clean-room TablePro-style implementation) |
