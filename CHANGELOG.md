@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.0.6-mvp] — 2026-06-06
+
 ### Added
 - PHP configuration manager: the PHP page is now a real configuration screen. Each installed PHP major.minor line gets a card showing its compiled-in extension set (read-only — extensions are baked into the static-php-cli bundle at build time and cannot be installed, enabled, or disabled without a new `forge-engines` build) and nine editable INI directives (`memory_limit`, `upload_max_filesize`, `post_max_size`, `max_execution_time`, `display_errors`, `error_reporting`, `date.timezone`, `opcache.enable`, `opcache.revalidate_freq`). Overrides are persisted in a new `php_settings` SQLite table (migration `0006_php_settings`) and rendered as `php_value[...]` / `php_admin_value[...]` lines into the matching FPM pool via the existing Tera template. Applying a change re-renders the config and restarts PHP-FPM when it is running; if FPM is stopped, the config is updated but FPM is not started. A "restarting…" state is shown in the UI during the restart, and the Tauri error is handled in both Error-instance and raw-string shapes. 12 new Rust unit tests (67 total): `php -m` parser, directive validation, settings-to-pool rendering, idempotency.
+
+### Fixed
+- CI had failed on every run since the workflow was added. Two latent defects are fixed: the `pnpm/action-setup` pin is bumped from 9 to 10 so `pnpm store path` accepts the `onlyBuiltDependencies`-only `pnpm-workspace.yaml` (a pnpm v10 format), and a placeholder is created at `target/release/forge-disclaim` before the cargo steps so `tauri-build`'s `build.rs` resource validation passes on a clean checkout. CI is green for the first time.
+
+### Notes
+- V0.3 roadmap milestone closes here: per-site Apache (v0.0.5-mvp) and the PHP configuration manager (this release). OpenLiteSpeed remains deferred to V0.4+ pending the macOS build issue.
 
 ## [0.0.5-mvp] — 2026-05-28
 
@@ -103,7 +111,9 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 - macOS 14+ only. Linux is on the V1.0 roadmap, Windows on V2.0.
 - PHP versioning, alias domains, project scaffolding, database management, API tester, and the cron tab arrive in V0.2 onward.
 
-[Unreleased]: https://github.com/Delify-Solutions/forge/compare/v0.0.4-mvp...HEAD
+[Unreleased]: https://github.com/Delify-Solutions/forge/compare/v0.0.6-mvp...HEAD
+[0.0.6-mvp]: https://github.com/Delify-Solutions/forge/compare/v0.0.5-mvp...v0.0.6-mvp
+[0.0.5-mvp]: https://github.com/Delify-Solutions/forge/compare/v0.0.4-mvp...v0.0.5-mvp
 [0.0.4-mvp]: https://github.com/Delify-Solutions/forge/compare/v0.0.3-mvp...v0.0.4-mvp
 [0.0.3-mvp]: https://github.com/Delify-Solutions/forge/compare/v0.0.2-mvp...v0.0.3-mvp
 [0.0.2-mvp]: https://github.com/Delify-Solutions/forge/compare/v0.0.1-mvp...v0.0.2-mvp
