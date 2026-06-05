@@ -101,6 +101,9 @@ pub fn run() {
             commands::tools::list_tool_catalog,
             commands::tools::get_preferred_tools,
             commands::tools::set_preferred_tool,
+            commands::php::php_config,
+            commands::php::set_php_directive,
+            commands::php::reset_php_directives,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -227,5 +227,35 @@
     },
     "services": {
         "apache": "Apache"
+    },
+    "php": {
+        "title": "PHP",
+        "subtitle": "PHP-FPM configuration per installed line.",
+        "emptyTitle": "No PHP lines installed",
+        "emptySubtitle": "Install a PHP version from the wizard to configure it here.",
+        "extensionsTitle": "Compiled-in extensions",
+        "extensionsNote": "Extensions are compiled into the static PHP bundle and cannot be installed, enabled, or disabled without a new build.",
+        "directivesTitle": "INI directives",
+        "groupLimits": "Limits",
+        "groupErrors": "Errors",
+        "groupOpcache": "OPcache",
+        "directiveDefault": "Default: {{value}}",
+        "apply": "Apply",
+        "applyAll": "Apply all",
+        "reset": "Reset to defaults",
+        "restarting": "Restarting PHP-FPM…",
+        "applyFailed": "Failed to apply setting.",
+        "resetFailed": "Failed to reset directives.",
+        "directives": {
+            "memory_limit": "Memory limit",
+            "upload_max_filesize": "Upload max filesize",
+            "post_max_size": "POST max size",
+            "max_execution_time": "Max execution time (s)",
+            "display_errors": "Display errors",
+            "error_reporting": "Error reporting",
+            "date.timezone": "Date timezone",
+            "opcache.enable": "OPcache enable",
+            "opcache.revalidate_freq": "OPcache revalidate freq (s)"
+        }
     }
 }

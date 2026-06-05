@@ -31,4 +31,7 @@ decorate_workers_output = no
 php_admin_value[error_log] = {{ logs_dir }}/php-{{ pool.name }}.error.log
 php_admin_flag[log_errors] = on
 
+{% for d in pool.directives %}{% if d.admin %}php_admin_value[{{ d.key }}] = {{ d.value }}
+{% else %}php_value[{{ d.key }}] = {{ d.value }}
+{% endif %}{% endfor %}
 {% endfor %}

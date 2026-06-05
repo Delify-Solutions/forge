@@ -5,6 +5,7 @@ import type {
     ComposerStatus,
     InstallProgress,
     MkcertStatus,
+    PhpConfig,
     PreferredTools,
     ProcessStatus,
     ProjectTemplate,
@@ -85,4 +86,9 @@ export const tauri = {
     getPreferredTools: () => invoke<PreferredTools>('get_preferred_tools'),
     setPreferredTool: (kind: ToolKind, slug: ToolSlug) =>
         invoke<void>('set_preferred_tool', { kind, slug }),
+    phpConfig: () => invoke<PhpConfig>('php_config'),
+    setPhpDirective: (line: string, key: string, value: string) =>
+        invoke<void>('set_php_directive', { line, key, value }),
+    resetPhpDirectives: (line: string) =>
+        invoke<void>('reset_php_directives', { line }),
 };

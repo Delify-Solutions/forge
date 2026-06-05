@@ -119,3 +119,22 @@ export interface PreferredTools {
     editor: ToolSlug;
     terminal: ToolSlug;
 }
+
+export type PhpRenderClass = 'value' | 'adminValue';
+
+export interface PhpDirective {
+    key: string;
+    value: string;
+    default: string;
+    renderClass: PhpRenderClass;
+}
+
+export interface PhpLineConfig {
+    line: string;
+    extensions: string[];
+    directives: PhpDirective[];
+}
+
+export interface PhpConfig {
+    lines: PhpLineConfig[];
+}

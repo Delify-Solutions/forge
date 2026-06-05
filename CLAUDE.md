@@ -96,6 +96,20 @@ On every launch we run a silent health check (< 500ms). If it fails — engines 
 - Dependencies must be license-compatible: MIT, BSD, Apache 2.0, LGPL (dynamic link), MPL, AGPL itself. **No GPLv2-only deps**, no proprietary deps.
 - We do not copy code from other AGPL projects (notably TablePro for the future DB GUI). We learn from patterns and reimplement clean-room.
 
+### 9. PHP INI mechanism: FPM pool directives, not php.ini
+
+The bundled PHP-FPM reports `Loaded Configuration File => (none)`. No `php.ini` is loaded. The **only** INI surface is `php_value[...]` / `php_admin_value[...]` lines inside each FPM pool section in `php-fpm.conf`.
+
+"Configuring PHP" in Forge means: persist the user's override in SQLite (`php_settings` table), compute effective settings (override or catalog default), render them into the matching `[<line>]` pool section via `templates/php-fpm.conf.tera`, and restart FPM so pools reload.
+
+Use `php_value[...]` for directives the developer is allowed to override at runtime via `ini_set()` (limits, display/error flags, timezone). Use `php_admin_value[...]` for opcache flags that should be locked as environment policy.
+
+### 10. PHP extensions are build-time, not runtime
+
+The PHP bundles are **static-php-cli** builds (`--enable-shared=no --enable-static=yes --disable-all`). Extensions are compiled into the single binary; `extension_dir` does not exist on disk. Forge **cannot** install, enable, or disable an extension at runtime without a new `forge-engines` CI build.
+
+The PHP page therefore provides a **read-only** view of compiled-in extensions (output of `php -m`, section headers and blank lines stripped) and does **not** offer any install/enable/disable controls. Any UI offering those controls would be misleading.
+
 ---
 
 ## Directory layout (planned)
@@ -229,4 +243,4 @@ Phase milestones (MVP, V0.2, V0.3, …, V2.0) are listed in [README.md](README.m
 
 ---
 
-**Last updated:** 2026-05-23. When architectural decisions change, update this file in the same commit.
+**Last updated:** 2026-06-06. When architectural decisions change, update this file in the same commit.

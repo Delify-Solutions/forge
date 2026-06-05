@@ -227,5 +227,35 @@
     },
     "services": {
         "apache": "Apache"
+    },
+    "php": {
+        "title": "PHP",
+        "subtitle": "Cấu hình PHP-FPM theo phiên bản đã cài.",
+        "emptyTitle": "Chưa có PHP nào được cài",
+        "emptySubtitle": "Cài một phiên bản PHP từ wizard để cấu hình tại đây.",
+        "extensionsTitle": "Extension đã biên dịch sẵn",
+        "extensionsNote": "Các extension được biên dịch tĩnh vào bundle PHP và không thể cài, bật, hoặc tắt mà không cần build lại.",
+        "directivesTitle": "Chỉ thị INI",
+        "groupLimits": "Giới hạn",
+        "groupErrors": "Lỗi",
+        "groupOpcache": "OPcache",
+        "directiveDefault": "Mặc định: {{value}}",
+        "apply": "Áp dụng",
+        "applyAll": "Áp dụng tất cả",
+        "reset": "Đặt lại mặc định",
+        "restarting": "Đang khởi động lại PHP-FPM…",
+        "applyFailed": "Áp dụng cài đặt thất bại.",
+        "resetFailed": "Đặt lại chỉ thị thất bại.",
+        "directives": {
+            "memory_limit": "Giới hạn bộ nhớ",
+            "upload_max_filesize": "Kích thước upload tối đa",
+            "post_max_size": "Kích thước POST tối đa",
+            "max_execution_time": "Thời gian thực thi tối đa (giây)",
+            "display_errors": "Hiển thị lỗi",
+            "error_reporting": "Mức báo lỗi",
+            "date.timezone": "Múi giờ",
+            "opcache.enable": "Bật OPcache",
+            "opcache.revalidate_freq": "Tần suất kiểm tra OPcache (giây)"
+        }
     }
 }
