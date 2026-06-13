@@ -160,6 +160,15 @@ pub fn catalog() -> Vec<BundleEntry> {
                 _ => None,
             },
         ),
+        // V0.4 Node.js runtime. The bundle ships bin/node, bin/npm, and bin/npx.
+        // forge-engines CI for the node artefact is pending; until then the
+        // hash is None and install_bundle skips verification (documented).
+        ("node", "22.14.0", "Node.js 22.14.0", "bin/node", {
+            match arch {
+                "darwin-arm64" => None,
+                _ => None,
+            }
+        }),
         // OpenLiteSpeed deferred to V0.4 (Mode B gateway). Upstream OLS
         // 1.8.x does not build cleanly on macOS without forking and patching
         // the BoringSSL/dlbssl pipeline plus configure's hardcoded openssl
@@ -447,6 +456,7 @@ mod tests {
         assert!(cat.iter().any(|e| e.engine == "composer"));
         assert!(cat.iter().any(|e| e.engine == "dnsmasq"));
         assert!(cat.iter().any(|e| e.engine == "nginx"));
+        assert!(cat.iter().any(|e| e.engine == "node"));
         assert!(!cat.iter().any(|e| e.engine == "openlitespeed"));
         assert!(cat.iter().any(|e| e.engine == "php"));
         // The PHP bundle ships php-fpm; we don't keep a separate catalog entry.

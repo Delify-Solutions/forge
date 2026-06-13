@@ -19,6 +19,8 @@ pub enum ProjectTemplate {
     PlainPhp,
     Static,
     Laravel,
+    Next,
+    Vite,
 }
 
 /// Bookkeeping returned by `scaffold` so the caller can roll back safely.
@@ -43,6 +45,15 @@ pub fn scaffold(template: &ProjectTemplate, path: &Path) -> ForgeResult<Scaffold
         });
     }
 
+    // Gate node-based templates before touching the filesystem so a missing
+    // bundle doesn't leave behind an empty folder.
+    match template {
+        ProjectTemplate::Next | ProjectTemplate::Vite => {
+            require_node_bin("node")?;
+        }
+        _ => {}
+    }
+
     let outcome = prepare_folder(path)?;
 
     match template {
@@ -57,6 +68,12 @@ pub fn scaffold(template: &ProjectTemplate, path: &Path) -> ForgeResult<Scaffold
         }
         ProjectTemplate::Laravel => {
             run_composer_create_project(path, &outcome)?;
+        }
+        ProjectTemplate::Next => {
+            run_npx_create_next_app(path, &outcome)?;
+        }
+        ProjectTemplate::Vite => {
+            run_npm_create_vite(path, &outcome)?;
         }
     }
 
@@ -205,6 +222,138 @@ fn run_composer_create_project(path: &Path, outcome: &ScaffoldOutcome) -> ForgeR
     }
 }
 
+/// Run `npx create-next-app@latest <path> --typescript --tailwind --eslint --app --src-dir=false --import-alias="@/*" --use-npm`
+/// with a 180 s hard timeout. Requires the node bundle. Surfaces trimmed
+/// stderr on failure and rolls back any folder Forge created.
+fn run_npx_create_next_app(path: &Path, outcome: &ScaffoldOutcome) -> ForgeResult<()> {
+    let npx = require_node_bin("npx")?;
+    let path_str = path.to_string_lossy().to_string();
+
+    let mut cmd = Command::new(npx);
+    cmd.env("PATH", node_path_env());
+    cmd.args([
+        "create-next-app@latest",
+        &path_str,
+        "--typescript",
+        "--tailwind",
+        "--eslint",
+        "--app",
+        "--src-dir=false",
+        "--import-alias=@/*",
+        "--use-npm",
+    ]);
+    let child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| ForgeError::Other(format!("failed to spawn npx create-next-app: {e}")))?;
+
+    run_with_timeout_and_rollback("create-next-app", child, path, outcome, 180)
+}
+
+/// Run `npm create vite@latest <path> -- --template react-ts` with a 180 s
+/// hard timeout. Requires the node bundle.
+fn run_npm_create_vite(path: &Path, outcome: &ScaffoldOutcome) -> ForgeResult<()> {
+    let npm = require_node_bin("npm")?;
+    let path_str = path.to_string_lossy().to_string();
+
+    let mut cmd = Command::new(npm);
+    cmd.env("PATH", node_path_env());
+    cmd.args([
+        "create",
+        "vite@latest",
+        &path_str,
+        "--",
+        "--template",
+        "react-ts",
+    ]);
+    let child = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| ForgeError::Other(format!("failed to spawn npm create vite: {e}")))?;
+
+    run_with_timeout_and_rollback("create-vite", child, path, outcome, 180)
+}
+
+/// Wait for `child` to exit, with a hard timeout. Surfaces trimmed stderr on
+/// failure, kills on timeout, and rolls back any folder Forge created.
+fn run_with_timeout_and_rollback(
+    label: &str,
+    mut child: std::process::Child,
+    path: &Path,
+    outcome: &ScaffoldOutcome,
+    timeout_seconds: u64,
+) -> ForgeResult<()> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                let stderr = child
+                    .stderr
+                    .take()
+                    .and_then(|mut r| {
+                        use std::io::Read;
+                        let mut buf = String::new();
+                        r.read_to_string(&mut buf).ok()?;
+                        Some(buf)
+                    })
+                    .unwrap_or_default();
+                let trimmed = stderr.trim().to_string();
+                rollback(path, outcome);
+                return Err(ForgeError::Other(format!("{label} failed: {trimmed}")));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    rollback(path, outcome);
+                    return Err(ForgeError::Other(format!(
+                        "{label} timed out after {timeout_seconds} s"
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                rollback(path, outcome);
+                return Err(ForgeError::Other(format!("{label} wait error: {e}")));
+            }
+        }
+    }
+}
+
+/// Require the node bundle to be installed and return the absolute path to
+/// the requested binary (`npm` or `npx`) from the bundle.
+fn require_node_bin(bin: &str) -> ForgeResult<PathBuf> {
+    let install_dir = crate::domain::node::install_dir().ok_or_else(|| {
+        ForgeError::Other(
+            "node bundle not installed — install it first via the Add Site dialog".into(),
+        )
+    })?;
+    let path = install_dir.join("bin").join(bin);
+    if !path.is_file() {
+        return Err(ForgeError::Other(format!("node bundle missing bin/{bin}")));
+    }
+    Ok(path)
+}
+
+/// Build a PATH environment value that prepends the bundled node bin/ so
+/// `npx`/`npm` resolve to the bundled versions.
+fn node_path_env() -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(install) = crate::domain::node::install_dir() {
+        parts.push(install.join("bin").to_string_lossy().to_string());
+    }
+    let system_path = std::env::var("PATH").unwrap_or_default();
+    for part in system_path.split(':').filter(|p| !p.is_empty()) {
+        parts.push(part.to_string());
+    }
+    parts.join(":")
+}
+
 /// Locate the `composer` binary using the platform detection helper.
 fn find_composer() -> Option<PathBuf> {
     crate::platform::macos::detect_composer().map(|b| b.binary)
@@ -347,5 +496,55 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&dir2).ok();
+    }
+
+    #[test]
+    fn project_template_serde_camel_case() {
+        let next = serde_json::from_str::<ProjectTemplate>("\"next\"").unwrap();
+        assert_eq!(next, ProjectTemplate::Next);
+        let vite = serde_json::from_str::<ProjectTemplate>("\"vite\"").unwrap();
+        assert_eq!(vite, ProjectTemplate::Vite);
+        let serialized = serde_json::to_string(&ProjectTemplate::Next).unwrap();
+        assert_eq!(serialized, "\"next\"");
+    }
+
+    #[test]
+    fn next_scaffold_requires_node_bundle() {
+        if crate::domain::node::install_dir().is_some() {
+            eprintln!("skipping: node bundle is installed locally");
+            return;
+        }
+        let dir = tmp_dir("next-missing-node");
+        let result = scaffold(&ProjectTemplate::Next, &dir);
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("node bundle not installed"),
+            "expected 'node bundle not installed' in error, got: {msg}"
+        );
+        assert!(
+            !dir.exists(),
+            "no folder should be created on gating failure"
+        );
+    }
+
+    #[test]
+    fn vite_scaffold_requires_node_bundle() {
+        if crate::domain::node::install_dir().is_some() {
+            eprintln!("skipping: node bundle is installed locally");
+            return;
+        }
+        let dir = tmp_dir("vite-missing-node");
+        let result = scaffold(&ProjectTemplate::Vite, &dir);
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("node bundle not installed"),
+            "expected 'node bundle not installed' in error, got: {msg}"
+        );
+        assert!(
+            !dir.exists(),
+            "no folder should be created on gating failure"
+        );
     }
 }

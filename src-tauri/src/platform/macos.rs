@@ -64,7 +64,7 @@ pub fn detect_binary(name: &str, version_args: &[&str]) -> Option<DetectedBinary
     // The PHP bundle ships both bin/php and sbin/php-fpm — when the caller
     // asks for "php-fpm" we look inside the "php" bundle for sbin/php-fpm.
     let (bundle_engine, bundle_subpath_override) = match name {
-        "nginx" | "php" | "dnsmasq" => (Some(name), None::<&str>),
+        "nginx" | "php" | "dnsmasq" | "node" => (Some(name), None::<&str>),
         "php-fpm" => (Some("php"), Some("sbin/php-fpm")),
         _ => (None, None),
     };
@@ -449,6 +449,55 @@ pub fn detect_composer() -> Option<DetectedBinary> {
     }
 
     detect_binary("composer", &["--version"])
+}
+
+/// Resolve the bundled Node.js installation. The node bundle ships `bin/node`,
+/// `bin/npm`, and `bin/npx`. Returns the detected binary path, version, and
+/// source (forge > brew > system).
+pub fn detect_node() -> Option<DetectedBinary> {
+    detect_binary("node", &["--version"])
+}
+
+/// Resolve `npm` for a Node site. When a Forge node bundle is installed we
+/// return `bin/npm` from that bundle; otherwise we fall back to Homebrew /
+/// PATH resolution. Returns `None` when neither a bundle nor a system `npm`
+/// is available.
+#[allow(dead_code)]
+pub fn resolve_npm() -> Option<PathBuf> {
+    // Bundle-first: re-use the same detection the catalog uses.
+    if let Some(entry) = crate::domain::bundle::find_entry("node", None).filter(|e| e.installed) {
+        let path = crate::domain::bundle::installed_binary("node", &entry.version, "bin/npm");
+        if path.is_some() {
+            return path;
+        }
+    }
+
+    if let Some(prefix) = brew_prefix() {
+        let brew_npm = prefix.join("bin").join("npm");
+        if brew_npm.is_file() {
+            return Some(brew_npm);
+        }
+    }
+    find_on_path("npm")
+}
+
+/// Resolve `npx` for a Node site. Same precedence as [`resolve_npm`].
+#[allow(dead_code)]
+pub fn resolve_npx() -> Option<PathBuf> {
+    if let Some(entry) = crate::domain::bundle::find_entry("node", None).filter(|e| e.installed) {
+        let path = crate::domain::bundle::installed_binary("node", &entry.version, "bin/npx");
+        if path.is_some() {
+            return path;
+        }
+    }
+
+    if let Some(prefix) = brew_prefix() {
+        let brew_npx = prefix.join("bin").join("npx");
+        if brew_npx.is_file() {
+            return Some(brew_npx);
+        }
+    }
+    find_on_path("npx")
 }
 
 /// Execute a `LaunchPlan` produced by `domain::tools::resolve`.

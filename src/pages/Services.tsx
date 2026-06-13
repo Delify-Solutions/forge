@@ -5,7 +5,7 @@ import { ApacheInstallDialog } from '@/components/ApacheInstallDialog';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { tauri } from '@/lib/tauri';
-import type { BundleEntry, ProcessStatus } from '@/types';
+import type { BundleEntry, ProcessStatus, Site } from '@/types';
 
 const STATE_DOT: Record<ProcessStatus['state'], string> = {
     running: 'bg-emerald-500',
@@ -63,6 +63,7 @@ export function Services({ onOpenWizard }: ServicesProps) {
     const [error, setError] = useState<string | null>(null);
     const [bundles, setBundles] = useState<BundleEntry[]>([]);
     const [apacheInstallOpen, setApacheInstallOpen] = useState(false);
+    const [sites, setSites] = useState<Site[]>([]);
 
     const refreshBundles = async () => {
         try {
@@ -74,7 +75,12 @@ export function Services({ onOpenWizard }: ServicesProps) {
 
     const refresh = async () => {
         try {
-            setStatuses(await tauri.servicesStatus());
+            const [svc, siteList] = await Promise.all([
+                tauri.servicesStatus(),
+                tauri.listSites(),
+            ]);
+            setStatuses(svc);
+            setSites(siteList);
         } catch (err) {
             setError(formatError(err, 'Refresh failed.'));
         }
@@ -96,6 +102,10 @@ export function Services({ onOpenWizard }: ServicesProps) {
     const apacheInstalled = bundles.some(
         (b) => b.engine === 'apache' && b.installed,
     );
+    const nodeSites = sites.filter((s) => s.webServer === 'node');
+    const nodeInstalled = bundles.some(
+        (b) => b.engine === 'node' && b.installed,
+    );
 
     const run = async (svc: ManagedService, action: 'start' | 'stop') => {
         setBusy(svc.name);
@@ -103,6 +113,21 @@ export function Services({ onOpenWizard }: ServicesProps) {
         try {
             if (action === 'start') await svc.start();
             else await svc.stop();
+            await refresh();
+        } catch (err) {
+            setError(formatError(err, 'Operation failed.'));
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const runNode = async (siteId: number, action: 'start' | 'stop') => {
+        const key = `node:${siteId}`;
+        setBusy(key);
+        setError(null);
+        try {
+            if (action === 'start') await tauri.startNodeSite(siteId);
+            else await tauri.stopNodeSite(siteId);
             await refresh();
         } catch (err) {
             setError(formatError(err, 'Operation failed.'));
@@ -225,6 +250,103 @@ export function Services({ onOpenWizard }: ServicesProps) {
                     </tbody>
                 </table>
             </div>
+
+            {nodeSites.length > 0 && (
+                <div className="mt-6 overflow-hidden rounded-lg border border-border bg-card">
+                    <div className="bg-muted/50 px-4 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        Node sites
+                    </div>
+                    <table className="w-full text-sm">
+                        <thead className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
+                            <tr>
+                                <th className="px-4 py-2 text-left font-medium">
+                                    Site
+                                </th>
+                                <th className="px-4 py-2 text-left font-medium">
+                                    State
+                                </th>
+                                <th className="px-4 py-2 text-left font-medium">
+                                    PID
+                                </th>
+                                <th className="px-4 py-2 text-right font-medium">
+                                    Actions
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {nodeSites.map((site) => {
+                                const svcName = `node-${site.name}`;
+                                const status = statuses.find(
+                                    (s) => s.name === svcName,
+                                );
+                                const state = status?.state ?? 'stopped';
+                                const pid = status?.pid;
+                                const nodeBusy =
+                                    busy === `node:${site.id}`;
+                                return (
+                                    <tr
+                                        key={site.id}
+                                        className="border-t border-border last:border-b-0"
+                                    >
+                                        <td className="px-4 py-2.5 font-medium">
+                                            {site.name}
+                                        </td>
+                                        <td className="px-4 py-2.5">
+                                            <span className="inline-flex items-center gap-2">
+                                                <span
+                                                    className={`h-2 w-2 rounded-full ${STATE_DOT[state]}`}
+                                                />
+                                                {state}
+                                            </span>
+                                        </td>
+                                        <td className="px-4 py-2.5 text-muted-foreground">
+                                            {pid ?? '—'}
+                                        </td>
+                                        <td className="px-4 py-2.5 text-right">
+                                            {!nodeInstalled ? (
+                                                <span className="text-xs text-muted-foreground">
+                                                    Node not installed
+                                                </span>
+                                            ) : state === 'running' ? (
+                                                <Button
+                                                    size="sm"
+                                                    variant="ghost"
+                                                    onClick={() =>
+                                                        runNode(site.id, 'stop')
+                                                    }
+                                                    disabled={nodeBusy}
+                                                >
+                                                    {nodeBusy ? (
+                                                        <Loader2 className="animate-spin" />
+                                                    ) : (
+                                                        <Square />
+                                                    )}
+                                                    Stop
+                                                </Button>
+                                            ) : (
+                                                <Button
+                                                    size="sm"
+                                                    onClick={() =>
+                                                        runNode(site.id, 'start')
+                                                    }
+                                                    disabled={nodeBusy}
+                                                >
+                                                    {nodeBusy ? (
+                                                        <Loader2 className="animate-spin" />
+                                                    ) : (
+                                                        <Play />
+                                                    )}
+                                                    Start
+                                                </Button>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
 
             <ApacheInstallDialog
                 open={apacheInstallOpen}

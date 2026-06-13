@@ -1,6 +1,12 @@
-export type WebServer = 'nginx' | 'apache' | 'openlitespeed';
+export type WebServer = 'nginx' | 'apache' | 'openlitespeed' | 'node';
 
-export type ProjectTemplate = 'none' | 'plainPhp' | 'static' | 'laravel';
+export type ProjectTemplate =
+    | 'none'
+    | 'plainPhp'
+    | 'static'
+    | 'laravel'
+    | 'next'
+    | 'vite';
 
 export interface Site {
     id: number;
@@ -11,6 +17,8 @@ export interface Site {
     phpVersion: string;
     webServer: WebServer;
     httpsEnabled: boolean;
+    nodePort?: number;
+    nodeCommand?: string;
     createdAt: string;
 }
 
@@ -24,6 +32,13 @@ export interface ComposerStatus {
     found: boolean;
     version?: string;
     source?: string;
+}
+
+export interface NodeStatus {
+    found: boolean;
+    version?: string;
+    source?: string;
+    binary?: string;
 }
 
 export interface PortStatus {

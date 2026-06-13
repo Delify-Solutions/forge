@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::domain::node;
 use crate::domain::scaffold::{self, ProjectTemplate};
 use crate::domain::sites::{self, AddSiteRequest, Site};
 use crate::domain::tools::{self, MacosDetector, ToolKind};
@@ -24,6 +25,12 @@ pub async fn add_site(state: State<'_, AppState>, req: AddSiteRequest) -> ForgeR
 
 #[tauri::command]
 pub async fn remove_site(state: State<'_, AppState>, id: i64) -> ForgeResult<()> {
+    // Best-effort: stop the per-site Node process before deleting the row.
+    if let Ok(site) = sites::fetch_site(&state.pool, id).await {
+        if site.web_server == "node" {
+            let _ = node::stop_site(&state.supervisor, &site).await;
+        }
+    }
     sites::remove(&state.pool, id).await?;
     let _ = try_reload(&state.pool, &state.supervisor).await;
     Ok(())
@@ -75,6 +82,12 @@ pub async fn update_site_web_server(
     id: i64,
     web_server: String,
 ) -> ForgeResult<Site> {
+    // If we're switching away from Node, stop the per-site dev server first.
+    if let Ok(prior) = sites::fetch_site(&state.pool, id).await {
+        if prior.web_server == "node" && web_server != "node" {
+            let _ = node::stop_site(&state.supervisor, &prior).await;
+        }
+    }
     let site = sites::update_web_server(&state.pool, id, &web_server).await?;
     let _ = try_reload(&state.pool, &state.supervisor).await;
     Ok(site)

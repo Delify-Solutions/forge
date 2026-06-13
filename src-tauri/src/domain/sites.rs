@@ -18,6 +18,12 @@ pub struct Site {
     pub php_version: String,
     pub web_server: String,
     pub https_enabled: bool,
+    /// Allocated when `web_server = "node"`, `None` otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_port: Option<u16>,
+    /// Defaulted to `npm run dev` when `web_server = "node"`, `None` otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_command: Option<String>,
     pub created_at: String,
 }
 
@@ -28,6 +34,9 @@ pub struct AddSiteRequest {
     pub path: String,
     pub php_version: Option<String>,
     pub web_server: Option<String>,
+    /// Optional node_command override. Ignored unless `web_server = "node"`.
+    #[serde(default)]
+    pub node_command: Option<String>,
 }
 
 fn validate_name(name: &str) -> ForgeResult<()> {
@@ -48,11 +57,23 @@ fn validate_name(name: &str) -> ForgeResult<()> {
 
 fn validate_web_server(value: &str) -> ForgeResult<()> {
     match value {
-        "nginx" | "apache" | "openlitespeed" => Ok(()),
+        "nginx" | "apache" | "openlitespeed" | "node" => Ok(()),
         _ => Err(ForgeError::Other(format!(
-            "invalid web_server '{value}': must be nginx, apache, or openlitespeed"
+            "invalid web_server '{value}': must be nginx, apache, openlitespeed, or node"
         ))),
     }
+}
+
+fn validate_node_bundle_installed() -> ForgeResult<()> {
+    let installed = crate::domain::bundle::find_entry("node", None)
+        .filter(|e| e.installed)
+        .is_some();
+    if !installed {
+        return Err(ForgeError::Other(
+            "node bundle not installed — install it first via the Sites add dialog".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_apache_bundle_installed() -> ForgeResult<()> {
@@ -68,15 +89,26 @@ fn validate_apache_bundle_installed() -> ForgeResult<()> {
 }
 
 pub async fn list(pool: &SqlitePool) -> ForgeResult<Vec<Site>> {
-    let rows = sqlx::query_as::<_, (i64, String, String, String, String, bool, String)>(
-        "SELECT id, name, path, php_version, web_server, https_enabled, created_at FROM sites ORDER BY created_at DESC, id DESC",
+    let rows = sqlx::query_as::<_, (i64, String, String, String, String, bool, Option<i64>, Option<String>, String)>(
+        "SELECT id, name, path, php_version, web_server, https_enabled, node_port, node_command, created_at FROM sites ORDER BY created_at DESC, id DESC",
     )
     .fetch_all(pool)
     .await
     .map_err(|e| ForgeError::Other(format!("list sites: {e}")))?;
 
     let mut sites = Vec::with_capacity(rows.len());
-    for (id, name, path, php_version, web_server, https_enabled, created_at) in rows {
+    for (
+        id,
+        name,
+        path,
+        php_version,
+        web_server,
+        https_enabled,
+        node_port,
+        node_command,
+        created_at,
+    ) in rows
+    {
         let aliases = fetch_aliases(pool, id).await?;
         sites.push(Site {
             domain: format!("{name}.test"),
@@ -87,6 +119,8 @@ pub async fn list(pool: &SqlitePool) -> ForgeResult<Vec<Site>> {
             php_version,
             web_server,
             https_enabled,
+            node_port: node_port.and_then(|n| u16::try_from(n).ok()),
+            node_command,
             created_at,
         });
     }
@@ -99,6 +133,9 @@ pub async fn add(pool: &SqlitePool, req: AddSiteRequest) -> ForgeResult<Site> {
     validate_web_server(web_server)?;
     if web_server == "apache" {
         validate_apache_bundle_installed()?;
+    }
+    if web_server == "node" {
+        validate_node_bundle_installed()?;
     }
     let path = std::path::Path::new(&req.path);
     if !path.exists() {
@@ -114,24 +151,42 @@ pub async fn add(pool: &SqlitePool, req: AddSiteRequest) -> ForgeResult<Site> {
         )));
     }
 
-    let result =
-        sqlx::query("INSERT INTO sites (name, path, php_version, web_server) VALUES (?, ?, ?, ?)")
-            .bind(&req.name)
-            .bind(&req.path)
-            .bind(req.php_version.as_deref().unwrap_or("8.3"))
-            .bind(web_server)
-            .execute(pool)
-            .await
-            .map_err(|e| match e {
-                sqlx::Error::Database(db) if db.is_unique_violation() => {
-                    ForgeError::Other(format!("site name '{}' already exists", req.name))
-                }
-                other => ForgeError::Other(format!("add site: {other}")),
-            })?;
+    // For Node sites, validate the requested command (if any) and default it.
+    let (node_port, node_command): (Option<i64>, Option<String>) = if web_server == "node" {
+        let cmd = req
+            .node_command
+            .clone()
+            .unwrap_or_else(|| crate::domain::node::DEFAULT_NODE_COMMAND.to_string());
+        crate::domain::node::validate_command(&cmd)?;
+        let port = crate::domain::node::allocate_node_port(pool).await?;
+        (Some(i64::from(port)), Some(cmd))
+    } else {
+        (None, None)
+    };
+
+    let result = sqlx::query(
+        "INSERT INTO sites (name, path, php_version, web_server, node_port, node_command) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&req.name)
+    .bind(&req.path)
+    .bind(req.php_version.as_deref().unwrap_or("8.3"))
+    .bind(web_server)
+    .bind(node_port)
+    .bind(node_command.as_deref())
+    .execute(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => {
+            ForgeError::Other(format!("site name '{}' already exists", req.name))
+        }
+        other => ForgeError::Other(format!("add site: {other}")),
+    })?;
 
     let id = result.last_insert_rowid();
 
-    write_default_landing(path, &req.name);
+    if web_server != "node" {
+        write_default_landing(path, &req.name);
+    }
 
     fetch_site(pool, id).await
 }
@@ -228,16 +283,46 @@ pub async fn update_web_server(pool: &SqlitePool, id: i64, web_server: &str) -> 
     if web_server == "apache" {
         validate_apache_bundle_installed()?;
     }
+    if web_server == "node" {
+        validate_node_bundle_installed()?;
+    }
 
-    let result = sqlx::query("UPDATE sites SET web_server = ? WHERE id = ?")
+    // Read the current row so we can act when engine class changes.
+    let prior = fetch_site(pool, id).await?;
+    let switching_to_node = web_server == "node" && prior.web_server != "node";
+    let switching_away_from_node = prior.web_server == "node" && web_server != "node";
+
+    if switching_to_node {
+        let port = crate::domain::node::allocate_node_port(pool).await?;
+        sqlx::query(
+            "UPDATE sites SET web_server = ?, node_port = ?, node_command = COALESCE(node_command, ?) WHERE id = ?",
+        )
+        .bind(web_server)
+        .bind(i64::from(port))
+        .bind(crate::domain::node::DEFAULT_NODE_COMMAND)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ForgeError::Other(format!("update web_server: {e}")))?;
+    } else if switching_away_from_node {
+        sqlx::query(
+            "UPDATE sites SET web_server = ?, node_port = NULL, node_command = NULL WHERE id = ?",
+        )
         .bind(web_server)
         .bind(id)
         .execute(pool)
         .await
         .map_err(|e| ForgeError::Other(format!("update web_server: {e}")))?;
-
-    if result.rows_affected() == 0 {
-        return Err(ForgeError::Other(format!("site {id} not found")));
+    } else {
+        let result = sqlx::query("UPDATE sites SET web_server = ? WHERE id = ?")
+            .bind(web_server)
+            .bind(id)
+            .execute(pool)
+            .await
+            .map_err(|e| ForgeError::Other(format!("update web_server: {e}")))?;
+        if result.rows_affected() == 0 {
+            return Err(ForgeError::Other(format!("site {id} not found")));
+        }
     }
 
     fetch_site(pool, id).await
@@ -298,8 +383,8 @@ pub async fn remove_alias(pool: &SqlitePool, site_id: i64, alias: &str) -> Forge
 }
 
 pub async fn fetch_site(pool: &SqlitePool, id: i64) -> ForgeResult<Site> {
-    let row = sqlx::query_as::<_, (i64, String, String, String, String, bool, String)>(
-        "SELECT id, name, path, php_version, web_server, https_enabled, created_at FROM sites WHERE id = ?",
+    let row = sqlx::query_as::<_, (i64, String, String, String, String, bool, Option<i64>, Option<String>, String)>(
+        "SELECT id, name, path, php_version, web_server, https_enabled, node_port, node_command, created_at FROM sites WHERE id = ?",
     )
     .bind(id)
     .fetch_one(pool)
@@ -316,7 +401,9 @@ pub async fn fetch_site(pool: &SqlitePool, id: i64) -> ForgeResult<Site> {
         php_version: row.3,
         web_server: row.4,
         https_enabled: row.5,
-        created_at: row.6,
+        node_port: row.6.and_then(|n| u16::try_from(n).ok()),
+        node_command: row.7,
+        created_at: row.8,
     })
 }
 
@@ -478,6 +565,7 @@ mod tests {
         assert!(validate_web_server("nginx").is_ok());
         assert!(validate_web_server("apache").is_ok());
         assert!(validate_web_server("openlitespeed").is_ok());
+        assert!(validate_web_server("node").is_ok());
     }
 
     #[test]
@@ -486,6 +574,113 @@ mod tests {
         assert!(validate_web_server("iis").is_err());
         assert!(validate_web_server("Nginx").is_err());
         assert!(validate_web_server("ngnix").is_err());
+    }
+
+    #[test]
+    fn node_bundle_validation_fails_when_not_installed() {
+        // Host-dependent: relies on the node bundle being absent from the
+        // dev machine's data dir. Skip when it's present so a local install
+        // for manual UI testing doesn't fail the suite.
+        if crate::domain::bundle::find_entry("node", None)
+            .map(|e| e.installed)
+            .unwrap_or(false)
+        {
+            eprintln!("skipping: node bundle is installed locally");
+            return;
+        }
+        let result = validate_node_bundle_installed();
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("node bundle not installed"),
+            "error message should contain 'node bundle not installed', got: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_site_rejects_node_when_bundle_missing() {
+        if crate::domain::bundle::find_entry("node", None)
+            .map(|e| e.installed)
+            .unwrap_or(false)
+        {
+            eprintln!("skipping: node bundle is installed locally");
+            return;
+        }
+        let pool = make_test_pool().await;
+        let tmp = std::env::temp_dir().join(format!(
+            "forge-node-add-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        let result = add(
+            &pool,
+            AddSiteRequest {
+                name: "nodesite".into(),
+                path: tmp.to_string_lossy().to_string(),
+                php_version: Some("8.3".into()),
+                web_server: Some("node".into()),
+                node_command: None,
+            },
+        )
+        .await;
+
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("node bundle not installed"),
+            "expected 'node bundle not installed' in error, got: {msg}"
+        );
+
+        std::fs::remove_dir_all(tmp).ok();
+    }
+
+    #[tokio::test]
+    async fn update_web_server_rejects_node_when_bundle_missing() {
+        if crate::domain::bundle::find_entry("node", None)
+            .map(|e| e.installed)
+            .unwrap_or(false)
+        {
+            eprintln!("skipping: node bundle is installed locally");
+            return;
+        }
+        let pool = make_test_pool().await;
+        let tmp = std::env::temp_dir().join(format!(
+            "forge-node-update-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // First add a nginx site (should succeed).
+        let site = add(
+            &pool,
+            AddSiteRequest {
+                name: "nginxsite".into(),
+                path: tmp.to_string_lossy().to_string(),
+                php_version: Some("8.3".into()),
+                web_server: Some("nginx".into()),
+                node_command: None,
+            },
+        )
+        .await
+        .expect("add nginx site");
+
+        // Now try to switch to node — should fail.
+        let result = update_web_server(&pool, site.id, "node").await;
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(
+            msg.contains("node bundle not installed"),
+            "expected 'node bundle not installed' in error, got: {msg}"
+        );
+
+        std::fs::remove_dir_all(tmp).ok();
     }
 
     #[test]
@@ -535,6 +730,7 @@ mod tests {
                 path: tmp.to_string_lossy().to_string(),
                 php_version: Some("8.3".into()),
                 web_server: Some("apache".into()),
+                node_command: None,
             },
         )
         .await;
@@ -576,6 +772,7 @@ mod tests {
                 path: tmp.to_string_lossy().to_string(),
                 php_version: Some("8.3".into()),
                 web_server: Some("nginx".into()),
+                node_command: None,
             },
         )
         .await
@@ -603,6 +800,8 @@ mod tests {
             php_version: "8.3".into(),
             web_server: "nginx".into(),
             https_enabled: false,
+            node_port: None,
+            node_command: None,
             created_at: "2026-05-26".into(),
         }
     }
@@ -677,6 +876,7 @@ mod tests {
                 path: tmp.to_string_lossy().to_string(),
                 php_version: Some("8.3".into()),
                 web_server: Some("nginx".into()),
+                node_command: None,
             },
         )
         .await

@@ -21,6 +21,13 @@ fn cleanup_orphans_from_previous_session() {
     kill_orphan_pidfile(&crate::domain::apache::pid_path());
     crate::platform::macos::kill_listeners_on_port(80, &["nginx"]);
     crate::platform::macos::kill_listeners_on_port(8288, &["httpd"]);
+    // Node sites run per-site supervised processes under
+    // `node-<sitename>` with `kill_on_drop(true)`. The supervisor does not
+    // persist pidfiles for them, and `shutdown_all` is invoked on
+    // `RunEvent::ExitRequested`. We intentionally do not reap port 9100+
+    // here: a leftover Node dev server from a crashed Forge could belong to
+    // an unrelated developer tool. The start command will surface a clear
+    // port-in-use error if it collides with one.
 }
 
 pub struct AppState {
@@ -104,6 +111,10 @@ pub fn run() {
             commands::php::php_config,
             commands::php::set_php_directive,
             commands::php::reset_php_directives,
+            commands::node::node_status,
+            commands::node::start_node_site,
+            commands::node::stop_node_site,
+            commands::node::node_site_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

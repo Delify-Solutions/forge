@@ -2,6 +2,7 @@
 
 pub mod bundles;
 pub mod certs;
+pub mod node;
 pub mod php;
 pub mod sites;
 pub mod system;

@@ -31,6 +31,9 @@ struct SiteCtx {
     domain: String,
     aliases: Vec<String>,
     https_enabled: bool,
+    /// `Some(port)` when the site is a Node site, `None` otherwise. The
+    /// template only reads this when `engine == "node"`.
+    node_port: Option<u16>,
 }
 
 impl From<Site> for SiteCtx {
@@ -43,6 +46,7 @@ impl From<Site> for SiteCtx {
             domain: s.domain,
             aliases: s.aliases,
             https_enabled: s.https_enabled,
+            node_port: s.node_port,
         }
     }
 }
@@ -172,6 +176,7 @@ pub async fn regenerate(pool: &SqlitePool) -> ForgeResult<()> {
         ctx.insert("engine", &site.web_server);
         ctx.insert("apache_addr", APACHE_GATEWAY_ADDR);
         ctx.insert("ols_addr", OLS_GATEWAY_ADDR);
+        ctx.insert("node_port", &site.node_port);
         ctx.insert("cert_crt", &cert_crt);
         ctx.insert("cert_key", &cert_key);
 
@@ -310,6 +315,7 @@ mod tests {
                     "old-myapp.test".to_string(),
                 ],
                 https_enabled: false,
+                node_port: None,
             },
         );
         site_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -337,6 +343,7 @@ mod tests {
                 domain: "blog.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: false,
+                node_port: None,
             },
         );
         apache_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -364,6 +371,7 @@ mod tests {
                 domain: "shop.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: false,
+                node_port: None,
             },
         );
         ols_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -390,6 +398,7 @@ mod tests {
                 domain: "secure.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: true,
+                node_port: None,
             },
         );
         https_nginx_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -420,6 +429,7 @@ mod tests {
                 domain: "secblog.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: true,
+                node_port: None,
             },
         );
         https_apache_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -448,6 +458,7 @@ mod tests {
                 domain: "secshop.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: true,
+                node_port: None,
             },
         );
         https_ols_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -476,6 +487,7 @@ mod tests {
                 domain: "plain.test".to_string(),
                 aliases: Vec::new(),
                 https_enabled: false,
+                node_port: None,
             },
         );
         plain_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
@@ -492,5 +504,68 @@ mod tests {
         assert!(rendered.contains("listen 80;"));
         assert!(!rendered.contains("listen 443"));
         assert!(!rendered.contains("ssl_certificate"));
+
+        // Plain HTTP node site: must proxy to port.
+        let mut node_ctx = Context::new();
+        node_ctx.insert(
+            "site",
+            &SiteCtx {
+                name: "nodeapp".to_string(),
+                path: "/Users/me/Code/nodeapp".to_string(),
+                document_root: "/Users/me/Code/nodeapp".to_string(),
+                domain: "nodeapp.test".to_string(),
+                aliases: Vec::new(),
+                https_enabled: false,
+                node_port: Some(9100),
+            },
+        );
+        node_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
+        node_ctx.insert("nginx_prefix", "/opt/homebrew");
+        node_ctx.insert("php_socket", "/tmp/forge/php.sock");
+        node_ctx.insert("engine", "node");
+        node_ctx.insert("apache_addr", APACHE_GATEWAY_ADDR);
+        node_ctx.insert("ols_addr", OLS_GATEWAY_ADDR);
+        node_ctx.insert("cert_crt", "");
+        node_ctx.insert("cert_key", "");
+        node_ctx.insert("node_port", &Some(9100));
+        let rendered = tera
+            .render("site.conf.tera", &node_ctx)
+            .expect("node site config renders");
+        assert!(rendered.contains("proxy_pass http://127.0.0.1:9100;"));
+        assert!(rendered.contains("proxy_set_header Host $host;"));
+        assert!(rendered.contains("proxy_set_header X-Forwarded-Proto $scheme;"));
+        assert!(!rendered.contains("fastcgi_pass"));
+        assert!(!rendered.contains("root"));
+
+        // HTTPS node site: must proxy with X-Forwarded-Proto https.
+        let mut https_node_ctx = Context::new();
+        https_node_ctx.insert(
+            "site",
+            &SiteCtx {
+                name: "secnode".to_string(),
+                path: "/Users/me/Code/secnode".to_string(),
+                document_root: "/Users/me/Code/secnode".to_string(),
+                domain: "secnode.test".to_string(),
+                aliases: Vec::new(),
+                https_enabled: true,
+                node_port: Some(9101),
+            },
+        );
+        https_node_ctx.insert("logs_dir", "/tmp/forge/logs/nginx");
+        https_node_ctx.insert("nginx_prefix", "/opt/homebrew");
+        https_node_ctx.insert("php_socket", "/tmp/forge/php.sock");
+        https_node_ctx.insert("engine", "node");
+        https_node_ctx.insert("apache_addr", APACHE_GATEWAY_ADDR);
+        https_node_ctx.insert("ols_addr", OLS_GATEWAY_ADDR);
+        https_node_ctx.insert("cert_crt", "/tmp/forge/runtime/certs/secnode.crt");
+        https_node_ctx.insert("cert_key", "/tmp/forge/runtime/certs/secnode.key");
+        https_node_ctx.insert("node_port", &Some(9101));
+        let rendered = tera
+            .render("site.conf.tera", &https_node_ctx)
+            .expect("https node site config renders");
+        assert!(rendered.contains("return 301 https://$host$request_uri;"));
+        assert!(rendered.contains("listen 443 ssl http2;"));
+        assert!(rendered.contains("proxy_pass http://127.0.0.1:9101;"));
+        assert!(rendered.contains("proxy_set_header X-Forwarded-Proto https;"));
     }
 }

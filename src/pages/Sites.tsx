@@ -16,10 +16,12 @@ import {
     X,
     RefreshCw,
     Play,
+    Square,
 } from 'lucide-react';
 
 import { PageHeader } from '@/components/PageHeader';
 import { ApacheInstallDialog } from '@/components/ApacheInstallDialog';
+import { NodeInstallDialog } from '@/components/NodeInstallDialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -35,6 +37,8 @@ import type {
     BundleEntry,
     ComposerStatus,
     MkcertStatus,
+    NodeStatus,
+    ProcessStatus,
     ProjectTemplate,
     Site,
     SiteLogsTail,
@@ -54,6 +58,8 @@ export function Sites() {
     const [apacheState, setApacheState] = useState<'stopped' | 'running' | 'crashed'>('stopped');
     const [bundles, setBundles] = useState<BundleEntry[]>([]);
     const [apacheStarting, setApacheStarting] = useState(false);
+    const [nodeStatuses, setNodeStatuses] = useState<Record<number, ProcessStatus>>({});
+    const [nodeStarting, setNodeStarting] = useState<number | null>(null);
 
     const normalizedSearch = searchQuery.trim().toLowerCase();
     const filteredSites = normalizedSearch
@@ -87,13 +93,23 @@ export function Sites() {
         void refresh();
     }, []);
 
-    // Poll services_status every 2 seconds to track apache state.
+    // Poll services_status every 2 seconds to track apache + node states.
     useEffect(() => {
         const poll = async () => {
             try {
                 const statuses = await tauri.servicesStatus();
                 const apacheSvc = statuses.find((s) => s.name === 'apache');
                 setApacheState(apacheSvc?.state ?? 'stopped');
+                // Map node-<sitename> entries back to site IDs.
+                const nodeMap: Record<number, ProcessStatus> = {};
+                for (const site of sites) {
+                    if (site.webServer !== 'node') continue;
+                    const svc = statuses.find((s) => s.name === `node-${site.name}`);
+                    if (svc) {
+                        nodeMap[site.id] = svc;
+                    }
+                }
+                setNodeStatuses(nodeMap);
             } catch {
                 // ignore poll errors
             }
@@ -101,7 +117,7 @@ export function Sites() {
         void poll();
         const id = window.setInterval(() => void poll(), 2000);
         return () => window.clearInterval(id);
-    }, []);
+    }, [sites]);
 
     const onRemove = async (id: number) => {
         try {
@@ -143,6 +159,36 @@ export function Sites() {
 
     const apacheSiteCount = sites.filter((s) => s.webServer === 'apache').length;
     const showApacheBanner = apacheState !== 'running' && apacheSiteCount > 0;
+
+    // Track stopped Node sites so the user gets a hint that the dev server is off.
+    const stoppedNodeSiteCount = sites.filter((s) => {
+        if (s.webServer !== 'node') return false;
+        const status = nodeStatuses[s.id];
+        return !status || status.state !== 'running';
+    }).length;
+    const showNodeBanner = stoppedNodeSiteCount > 0;
+
+    const handleStartAllNode = async () => {
+        setNodeStarting(-1);
+        try {
+            await Promise.all(
+                sites
+                    .filter((s) => s.webServer === 'node')
+                    .map(async (s) => {
+                        const status = nodeStatuses[s.id];
+                        if (!status || status.state !== 'running') {
+                            try {
+                                await tauri.startNodeSite(s.id);
+                            } catch {
+                                // continue starting others
+                            }
+                        }
+                    }),
+            );
+        } finally {
+            setNodeStarting(null);
+        }
+    };
 
     return (
         <div>
@@ -253,6 +299,31 @@ export function Sites() {
                 </div>
             )}
 
+            {showNodeBanner && (
+                <div
+                    className="mb-4 flex items-start gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm"
+                    role="status"
+                >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-500" />
+                    <span className="flex-1 text-foreground">
+                        {t('sites.nodeStoppedBanner', { count: stoppedNodeSiteCount })}
+                    </span>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={handleStartAllNode}
+                        disabled={nodeStarting !== null}
+                    >
+                        {nodeStarting !== null ? (
+                            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        ) : (
+                            <Play className="mr-1 h-3 w-3" />
+                        )}
+                        {t('sites.nodeStartButton')}
+                    </Button>
+                </div>
+            )}
+
             {error && (
                 <div className="mb-4 flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm">
                     <AlertTriangle className="mt-0.5 h-4 w-4 text-destructive" />
@@ -278,6 +349,32 @@ export function Sites() {
                     onRefresh={refresh}
                     mkcertStatus={mkcertStatus}
                     bundles={bundles}
+                    nodeStatuses={nodeStatuses}
+                    onNodeToggle={async (id, start) => {
+                        setNodeStarting(id);
+                        try {
+                            if (start) {
+                                await tauri.startNodeSite(id);
+                            } else {
+                                await tauri.stopNodeSite(id);
+                            }
+                            const statuses = await tauri.servicesStatus();
+                            const nodeMap: Record<number, ProcessStatus> = {};
+                            for (const site of sites) {
+                                if (site.webServer !== 'node') continue;
+                                const svc = statuses.find(
+                                    (s) => s.name === `node-${site.name}`,
+                                );
+                                if (svc) nodeMap[site.id] = svc;
+                            }
+                            setNodeStatuses(nodeMap);
+                        } catch (err) {
+                            setError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                            setNodeStarting(null);
+                        }
+                    }}
+                    nodeStarting={nodeStarting}
                 />
             )}
 
@@ -314,12 +411,18 @@ function SiteTable({
     onRefresh,
     mkcertStatus,
     bundles,
+    nodeStatuses,
+    onNodeToggle,
+    nodeStarting,
 }: {
     sites: Site[];
     onRemove: (id: number) => void;
     onRefresh: () => void;
     mkcertStatus: MkcertStatus | null;
     bundles: BundleEntry[];
+    nodeStatuses: Record<number, ProcessStatus>;
+    onNodeToggle: (id: number, start: boolean) => void;
+    nodeStarting: number | null;
 }) {
     const { t } = useTranslation();
     const [phpLines, setPhpLines] = useState<string[]>([]);
@@ -327,6 +430,7 @@ function SiteTable({
     const [logsSite, setLogsSite] = useState<Site | null>(null);
     const [actionError, setActionError] = useState<string | null>(null);
     const [apacheInstallSiteId, setApacheInstallSiteId] = useState<number | null>(null);
+    const [nodeInstallSiteId, setNodeInstallSiteId] = useState<number | null>(null);
 
     useEffect(() => {
         tauri.scanSystem().then((r) => setPhpLines(r.installedPhpLines ?? []));
@@ -362,6 +466,13 @@ function SiteTable({
             const apacheBundle = bundles.find((b) => b.engine === 'apache');
             if (!apacheBundle?.installed) {
                 setApacheInstallSiteId(siteId);
+                return;
+            }
+        }
+        if (newEngine === 'node') {
+            const nodeBundle = bundles.find((b) => b.engine === 'node');
+            if (!nodeBundle?.installed) {
+                setNodeInstallSiteId(siteId);
                 return;
             }
         }
@@ -484,27 +595,42 @@ function SiteTable({
                                     )}
                                 </td>
                                 <td className="px-4 py-2.5 text-muted-foreground">
-                                    <select
-                                        value={site.webServer}
-                                        onChange={(e) =>
-                                            handleEngineChange(
-                                                site.id,
-                                                e.target.value,
-                                            )
-                                        }
-                                        className="h-7 rounded-md border border-input bg-muted/50 px-2 text-xs"
-                                    >
-                                        <option value="nginx">
-                                            {t('sites.engineNginx')}
-                                        </option>
-                                        <option value="apache">
-                                            {t('sites.engineApache')}
-                                        </option>
-                                        <option value="openlitespeed" disabled>
-                                            {t('sites.engineOls')}{' '}
-                                            {t('sites.engineComingSoon')}
-                                        </option>
-                                    </select>
+                                    <div className="flex flex-col gap-1">
+                                        <select
+                                            value={site.webServer}
+                                            onChange={(e) =>
+                                                handleEngineChange(
+                                                    site.id,
+                                                    e.target.value,
+                                                )
+                                            }
+                                            className="h-7 rounded-md border border-input bg-muted/50 px-2 text-xs"
+                                        >
+                                            <option value="nginx">
+                                                {t('sites.engineNginx')}
+                                            </option>
+                                            <option value="apache">
+                                                {t('sites.engineApache')}
+                                            </option>
+                                            <option value="node">
+                                                {t('sites.engineNode')}
+                                            </option>
+                                            <option value="openlitespeed" disabled>
+                                                {t('sites.engineOls')}{' '}
+                                                {t('sites.engineComingSoon')}
+                                            </option>
+                                        </select>
+                                        {site.webServer === 'node' && (
+                                            <NodeSiteControls
+                                                site={site}
+                                                status={nodeStatuses[site.id]}
+                                                starting={nodeStarting === site.id}
+                                                onToggle={(start) =>
+                                                    onNodeToggle(site.id, start)
+                                                }
+                                            />
+                                        )}
+                                    </div>
                                 </td>
                                 <td className="px-4 py-2.5 text-center">
                                     <HttpsToggle
@@ -594,6 +720,21 @@ function SiteTable({
                         if (apacheInstallSiteId !== null) {
                             try {
                                 await tauri.updateSiteWebServer(apacheInstallSiteId, 'apache');
+                                onRefresh();
+                            } catch {
+                                // silently fail — row will keep old value
+                            }
+                        }
+                    }}
+                />
+                <NodeInstallDialog
+                    open={nodeInstallSiteId !== null}
+                    onClose={() => setNodeInstallSiteId(null)}
+                    onInstalled={async () => {
+                        setNodeInstallSiteId(null);
+                        if (nodeInstallSiteId !== null) {
+                            try {
+                                await tauri.updateSiteWebServer(nodeInstallSiteId, 'node');
                                 onRefresh();
                             } catch {
                                 // silently fail — row will keep old value
@@ -703,6 +844,71 @@ function IconActionButton({
         >
             {children}
         </Button>
+    );
+}
+
+function NodeSiteControls({
+    site,
+    status,
+    starting,
+    onToggle,
+}: {
+    site: Site;
+    status?: ProcessStatus;
+    starting: boolean;
+    onToggle: (start: boolean) => void;
+}) {
+    const { t } = useTranslation();
+    const state = status?.state ?? 'stopped';
+    const isRunning = state === 'running';
+    const busy = starting;
+
+    const stateLabel =
+        state === 'running'
+            ? t('sites.nodeStatusRunning')
+            : state === 'crashed'
+              ? t('sites.nodeStatusCrashed')
+              : t('sites.nodeStatusStopped');
+
+    const stateColor =
+        state === 'running'
+            ? 'text-emerald-600'
+            : state === 'crashed'
+              ? 'text-destructive'
+              : 'text-muted-foreground';
+
+    return (
+        <div className="flex items-center gap-1.5 text-xs">
+            <button
+                type="button"
+                onClick={() => onToggle(!isRunning)}
+                disabled={busy}
+                title={
+                    isRunning
+                        ? t('sites.nodeStopButton')
+                        : t('sites.nodeStartButton')
+                }
+                aria-label={
+                    isRunning
+                        ? t('sites.nodeStopButton')
+                        : t('sites.nodeStartButton')
+                }
+                className={`inline-flex h-5 w-5 items-center justify-center rounded-md border border-input bg-background hover:bg-muted disabled:cursor-wait disabled:opacity-60 ${
+                    isRunning ? 'text-destructive' : 'text-emerald-600'
+                }`}
+            >
+                {busy ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                ) : isRunning ? (
+                    <Square className="h-3 w-3" />
+                ) : (
+                    <Play className="h-3 w-3" />
+                )}
+            </button>
+            <span className={stateColor} title={site.nodeCommand ?? ''}>
+                {stateLabel}
+            </span>
+        </div>
     );
 }
 
@@ -899,10 +1105,12 @@ function AddSiteDialog({
     const [template, setTemplate] = useState<ProjectTemplate>('none');
     const [phpLines, setPhpLines] = useState<string[]>([]);
     const [composerStatus, setComposerStatus] = useState<ComposerStatus | null>(null);
+    const [nodeStatus, setNodeStatus] = useState<NodeStatus | null>(null);
     const [submitting, setSubmitting] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [apacheInstallOpen, setApacheInstallOpen] = useState(false);
     const [composerInstallOpen, setComposerInstallOpen] = useState(false);
+    const [nodeInstallOpen, setNodeInstallOpen] = useState(false);
 
     useEffect(() => {
         if (open) {
@@ -914,6 +1122,7 @@ function AddSiteDialog({
                 }
             });
             tauri.composerStatus().then(setComposerStatus);
+            tauri.nodeStatus().then(setNodeStatus);
         }
     }, [open]);
 
@@ -954,8 +1163,15 @@ function AddSiteDialog({
         setErr(null);
         setSubmitting(true);
         try {
+            const nodeCommand = webServer === 'node' ? undefined : undefined;
             if (template === 'none') {
-                await tauri.addSite(name, path, phpVersion || undefined, webServer);
+                await tauri.addSite(
+                    name,
+                    path,
+                    phpVersion || undefined,
+                    webServer,
+                    nodeCommand,
+                );
             } else {
                 await tauri.scaffoldAndAddSite(
                     template,
@@ -963,6 +1179,7 @@ function AddSiteDialog({
                     path,
                     phpVersion || undefined,
                     webServer,
+                    nodeCommand,
                 );
             }
             reset();
@@ -1010,6 +1227,21 @@ function AddSiteDialog({
                             </Button>
                         </div>
                     )}
+                    {nodeStatus !== null && !nodeStatus.found && (
+                        <div className="flex items-start justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+                            <div>
+                                <p className="font-medium">{t('sites.nodeMissingTitle')}</p>
+                                <p className="mt-0.5 text-muted-foreground">{t('sites.nodeMissingHint')}</p>
+                            </div>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setNodeInstallOpen(true)}
+                            >
+                                {t('sites.nodeInstallButton')}
+                            </Button>
+                        </div>
+                    )}
 
                     <div className="space-y-1">
                         <label className="text-xs font-medium text-muted-foreground">
@@ -1026,6 +1258,24 @@ function AddSiteDialog({
                             <option value="laravel" disabled={composerMissing}>
                                 {t('sites.templateLaravel')}
                                 {composerMissing ? ` (${t('sites.composerRequired')})` : ''}
+                            </option>
+                            <option
+                                value="next"
+                                disabled={nodeStatus === null || !nodeStatus.found}
+                            >
+                                {t('sites.templateNext')}
+                                {(nodeStatus === null || !nodeStatus.found)
+                                    ? ` (${t('sites.nodeRequired')})`
+                                    : ''}
+                            </option>
+                            <option
+                                value="vite"
+                                disabled={nodeStatus === null || !nodeStatus.found}
+                            >
+                                {t('sites.templateVite')}
+                                {(nodeStatus === null || !nodeStatus.found)
+                                    ? ` (${t('sites.nodeRequired')})`
+                                    : ''}
                             </option>
                         </select>
                     </div>
@@ -1114,6 +1364,13 @@ function AddSiteDialog({
                                         return;
                                     }
                                 }
+                                if (val === 'node') {
+                                    const nodeBundle = bundles.find((b) => b.engine === 'node');
+                                    if (!nodeBundle?.installed) {
+                                        setNodeInstallOpen(true);
+                                        return;
+                                    }
+                                }
                                 setWebServer(val);
                             }}
                             className="h-9 w-full rounded-md border border-input bg-muted/50 px-3 text-sm"
@@ -1123,6 +1380,9 @@ function AddSiteDialog({
                             </option>
                             <option value="apache">
                                 {t('sites.engineApache')}
+                            </option>
+                            <option value="node">
+                                {t('sites.engineNode')}
                             </option>
                             <option value="openlitespeed" disabled>
                                 {t('sites.engineOls')}{' '}
@@ -1168,6 +1428,16 @@ function AddSiteDialog({
                 setComposerInstallOpen(false);
                 const status = await tauri.composerStatus();
                 setComposerStatus(status);
+            }}
+        />
+        <NodeInstallDialog
+            open={nodeInstallOpen}
+            onClose={() => setNodeInstallOpen(false)}
+            onInstalled={async () => {
+                setNodeInstallOpen(false);
+                const status = await tauri.nodeStatus();
+                setNodeStatus(status);
+                setWebServer('node');
             }}
         />
         </>

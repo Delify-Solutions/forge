@@ -5,6 +5,7 @@ import type {
     ComposerStatus,
     InstallProgress,
     MkcertStatus,
+    NodeStatus,
     PhpConfig,
     PreferredTools,
     ProcessStatus,
@@ -35,8 +36,8 @@ export const tauri = {
     debugResetEnvironment: () => invoke<void>('debug_reset_environment'),
     openDevtools: () => invoke<void>('open_devtools'),
     listSites: () => invoke<Site[]>('list_sites'),
-    addSite: (name: string, path: string, phpVersion?: string, webServer?: string) =>
-        invoke<Site>('add_site', { req: { name, path, phpVersion, webServer } }),
+    addSite: (name: string, path: string, phpVersion?: string, webServer?: string, nodeCommand?: string) =>
+        invoke<Site>('add_site', { req: { name, path, phpVersion, webServer, nodeCommand } }),
     removeSite: (id: number) => invoke<void>('remove_site', { id }),
     updateSitePhp: (id: number, phpVersion: string) =>
         invoke<Site>('update_site_php', { id, phpVersion }),
@@ -78,9 +79,10 @@ export const tauri = {
         path: string,
         phpVersion?: string,
         webServer?: string,
+        nodeCommand?: string,
     ) =>
         invoke<Site>('scaffold_and_add_site', {
-            req: { template, name, path, phpVersion, webServer },
+            req: { template, name, path, phpVersion, webServer, nodeCommand },
         }),
     listToolCatalog: () => invoke<ToolCatalog>('list_tool_catalog'),
     getPreferredTools: () => invoke<PreferredTools>('get_preferred_tools'),
@@ -91,4 +93,8 @@ export const tauri = {
         invoke<void>('set_php_directive', { line, key, value }),
     resetPhpDirectives: (line: string) =>
         invoke<void>('reset_php_directives', { line }),
+    nodeStatus: () => invoke<NodeStatus>('node_status'),
+    startNodeSite: (id: number) => invoke<number>('start_node_site', { id }),
+    stopNodeSite: (id: number) => invoke<void>('stop_node_site', { id }),
+    nodeSiteStatus: (id: number) => invoke<ProcessStatus>('node_site_status', { id }),
 };
